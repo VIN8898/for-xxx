@@ -1,0 +1,303 @@
+name: Build XRegionSpoof APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate Project Files
+        run: |
+          mkdir -p app/src/main/res/values app/src/main/assets app/src/main/java/com/custom/xregionspoof
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+                  maven { url 'https://api.xposed.info/' }
+              }
+          }
+          rootProject.name = "XRegionSpoof"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+
+          cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.custom.xregionspoof'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId 'com.custom.xregionspoof'
+                  minSdk 31
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          dependencies {
+              compileOnly 'de.robv.android.xposed:api:82'
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:label="X 地区伪装"
+                  android:allowBackup="false">
+                  <meta-data android:name="xposedmodule" android:value="true" />
+                  <meta-data android:name="xposeddescription" android:value="仅对 X (Twitter) 伪装 SIM 卡国家码与运营商信息（支持美/日区切换）" />
+                  <meta-data android:name="xposedminversion" android:value="93" />
+                  <meta-data android:name="xposedsharedprefs" android:value="true" />
+                  <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:theme="@android:style/Theme.DeviceDefault.DayNight">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                          <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/values/arrays.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string-array name="xposed_scope">
+                  <item>com.twitter.android</item>
+              </string-array>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/assets/xposed_init
+          com.custom.xregionspoof.HookInit
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/custom/xregionspoof/MainActivity.java
+          package com.custom.xregionspoof;
+
+          import android.app.Activity;
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.os.Bundle;
+          import android.widget.LinearLayout;
+          import android.widget.RadioButton;
+          import android.widget.RadioGroup;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          public class MainActivity extends Activity {
+
+              public static final String PREFS_NAME = "x_region_prefs";
+              public static final String KEY_REGION = "region";
+              public static final String REGION_US = "US";
+              public static final String REGION_JP = "JP";
+
+              private SharedPreferences prefs;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  int pad = (int) (24 * getResources().getDisplayMetrics().density);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(pad, pad, pad, pad);
+
+                  TextView title = new TextView(this);
+                  title.setText("X (Twitter) 伪装地区");
+                  title.setTextSize(20f);
+                  title.setPadding(0, 0, 0, pad / 2);
+                  root.addView(title);
+
+                  TextView status = new TextView(this);
+                  status.setTextSize(14f);
+                  status.setPadding(0, 0, 0, pad);
+
+                  try {
+                      prefs = getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE);
+                      status.setText("LSPosed 配置共享已就绪。切换后请强行停止并重启 X。");
+                  } catch (SecurityException e) {
+                      status.setText("未检测到 LSPosed 激活！请先在 LSPosed 中启用本模块（勾选 X），再重启本应用。");
+                  }
+                  root.addView(status);
+
+                  RadioGroup group = new RadioGroup(this);
+                  RadioButton rbUs = new RadioButton(this);
+                  rbUs.setId(1001);
+                  rbUs.setText("美国 (US / T-Mobile / 310260)");
+                  rbUs.setTextSize(16f);
+                  rbUs.setPadding(0, pad / 3, 0, pad / 3);
+
+                  RadioButton rbJp = new RadioButton(this);
+                  rbJp.setId(1002);
+                  rbJp.setText("日本 (JP / NTT DOCOMO / 44010)");
+                  rbJp.setTextSize(16f);
+                  rbJp.setPadding(0, pad / 3, 0, pad / 3);
+
+                  group.addView(rbUs);
+                  group.addView(rbJp);
+                  root.addView(group);
+
+                  if (prefs != null) {
+                      String current = prefs.getString(KEY_REGION, REGION_US);
+                      if (REGION_JP.equals(current)) {
+                          rbJp.setChecked(true);
+                      } else {
+                          rbUs.setChecked(true);
+                      }
+
+                      group.setOnCheckedChangeListener((g, checkedId) -> {
+                          String selected = (checkedId == 1002) ? REGION_JP : REGION_US;
+                          prefs.edit().putString(KEY_REGION, selected).apply();
+                          Toast.makeText(this, "已切换为 " + selected + "，请强行停止并重启 X", Toast.LENGTH_SHORT).show();
+                      });
+                  } else {
+                      rbUs.setEnabled(false);
+                      rbJp.setEnabled(false);
+                  }
+
+                  setContentView(root);
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/custom/xregionspoof/HookInit.java
+          package com.custom.xregionspoof;
+
+          import android.telephony.SubscriptionInfo;
+          import android.telephony.TelephonyManager;
+          import de.robv.android.xposed.IXposedHookLoadPackage;
+          import de.robv.android.xposed.XC_MethodHook;
+          import de.robv.android.xposed.XSharedPreferences;
+          import de.robv.android.xposed.XposedBridge;
+          import de.robv.android.xposed.callbacks.XC_LoadPackage;
+
+          public class HookInit implements IXposedHookLoadPackage {
+
+              private static final String TARGET_PKG = "com.twitter.android";
+              private static final String MODULE_PKG = "com.custom.xregionspoof";
+
+              @Override
+              public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+                  if (!TARGET_PKG.equals(lpparam.packageName)) return;
+
+                  XSharedPreferences prefs = new XSharedPreferences(MODULE_PKG, MainActivity.PREFS_NAME);
+                  prefs.reload();
+                  String region = prefs.getString(MainActivity.KEY_REGION, MainActivity.REGION_US);
+
+                  final String iso;
+                  final String operator;
+                  final String mcc;
+                  final String mnc;
+                  final String carrierName;
+
+                  if (MainActivity.REGION_JP.equals(region)) {
+                      iso = "jp";
+                      operator = "44010";
+                      mcc = "440";
+                      mnc = "10";
+                      carrierName = "NTT DOCOMO";
+                  } else {
+                      iso = "us";
+                      operator = "310260";
+                      mcc = "310";
+                      mnc = "260";
+                      carrierName = "T-Mobile";
+                  }
+
+                  XposedBridge.log("[XRegionSpoof] 已注入 X, 当前伪装地区: " + region + " (" + iso + " / " + operator + ")");
+
+                  // 1. Hook TelephonyManager（涵盖无参和按卡槽索引重载）
+                  hookReturnString(TelephonyManager.class, "getSimCountryIso", iso);
+                  hookReturnString(TelephonyManager.class, "getNetworkCountryIso", iso);
+                  hookReturnString(TelephonyManager.class, "getSimOperator", operator);
+                  hookReturnString(TelephonyManager.class, "getNetworkOperator", operator);
+                  hookReturnString(TelephonyManager.class, "getSimOperatorName", carrierName);
+                  hookReturnString(TelephonyManager.class, "getNetworkOperatorName", carrierName);
+
+                  // 2. Hook SubscriptionInfo（防止 X 通过多卡订阅信息读取真实地区）
+                  hookReturnString(SubscriptionInfo.class, "getCountryIso", iso);
+                  hookReturnString(SubscriptionInfo.class, "getMccString", mcc);
+                  hookReturnString(SubscriptionInfo.class, "getMncString", mnc);
+                  hookReturnString(SubscriptionInfo.class, "getCarrierName", carrierName);
+              }
+
+              private void hookReturnString(Class<?> cls, String methodName, final String value) {
+                  try {
+                      XposedBridge.hookAllMethods(cls, methodName, new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              param.setResult(value);
+                          }
+                      });
+                  } catch (Throwable t) {
+                      XposedBridge.log("[XRegionSpoof] Hook " + cls.getSimpleName() + "." + methodName + " 失败: " + t);
+                  }
+              }
+          }
+          EOF
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: XRegionSpoof-APK
+          path: app/build/outputs/apk/debug/*.apk
