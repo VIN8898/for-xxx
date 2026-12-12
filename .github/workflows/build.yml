@@ -57,8 +57,8 @@ jobs:
                   applicationId 'com.custom.xregionspoof'
                   minSdk 31
                   targetSdk 34
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 2
+                  versionName '1.1'
               }
 
               buildTypes {
@@ -85,7 +85,7 @@ jobs:
                   android:label="X 地区伪装"
                   android:allowBackup="false">
                   <meta-data android:name="xposedmodule" android:value="true" />
-                  <meta-data android:name="xposeddescription" android:value="仅对 X (Twitter) 伪装 SIM 卡国家码与运营商信息（支持美/日区切换）" />
+                  <meta-data android:name="xposeddescription" android:value="仅对 X (Twitter) 伪装 SIM 卡、基站、Wi-Fi、系统属性与时区（支持美/日区切换）" />
                   <meta-data android:name="xposedminversion" android:value="93" />
                   <meta-data android:name="xposedsharedprefs" android:value="true" />
                   <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
@@ -149,7 +149,7 @@ jobs:
                   root.setPadding(pad, pad, pad, pad);
 
                   TextView title = new TextView(this);
-                  title.setText("X (Twitter) 伪装地区");
+                  title.setText("X (Twitter) 伪装地区 v1.1");
                   title.setTextSize(20f);
                   title.setPadding(0, 0, 0, pad / 2);
                   root.addView(title);
@@ -160,7 +160,7 @@ jobs:
 
                   try {
                       prefs = getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE);
-                      status.setText("LSPosed 配置共享已就绪。切换后请强行停止并重启 X。");
+                      status.setText("LSPosed 配置共享已就绪（含基站/Wi-Fi/时区/系统属性）。切换后请锁定再解锁隐私空间。");
                   } catch (SecurityException e) {
                       status.setText("未检测到 LSPosed 激活！请先在 LSPosed 中启用本模块（勾选 X），再重启本应用。");
                   }
@@ -169,13 +169,13 @@ jobs:
                   RadioGroup group = new RadioGroup(this);
                   RadioButton rbUs = new RadioButton(this);
                   rbUs.setId(1001);
-                  rbUs.setText("美国 (US / T-Mobile / 310260)");
+                  rbUs.setText("美国 (US / T-Mobile / 310260 / LA时区)");
                   rbUs.setTextSize(16f);
                   rbUs.setPadding(0, pad / 3, 0, pad / 3);
 
                   RadioButton rbJp = new RadioButton(this);
                   rbJp.setId(1002);
-                  rbJp.setText("日本 (JP / NTT DOCOMO / 44010)");
+                  rbJp.setText("日本 (JP / NTT DOCOMO / 44010 / 东京时区)");
                   rbJp.setTextSize(16f);
                   rbJp.setPadding(0, pad / 3, 0, pad / 3);
 
@@ -194,7 +194,7 @@ jobs:
                       group.setOnCheckedChangeListener((g, checkedId) -> {
                           String selected = (checkedId == 1002) ? REGION_JP : REGION_US;
                           prefs.edit().putString(KEY_REGION, selected).apply();
-                          Toast.makeText(this, "已切换为 " + selected + "，请强行停止并重启 X", Toast.LENGTH_SHORT).show();
+                          Toast.makeText(this, "已切换为 " + selected + "，请锁定再解锁隐私空间生效", Toast.LENGTH_SHORT).show();
                       });
                   } else {
                       rbUs.setEnabled(false);
@@ -209,12 +209,17 @@ jobs:
           cat << 'EOF' > app/src/main/java/com/custom/xregionspoof/HookInit.java
           package com.custom.xregionspoof;
 
+          import android.net.wifi.WifiInfo;
+          import android.net.wifi.WifiManager;
           import android.telephony.SubscriptionInfo;
           import android.telephony.TelephonyManager;
+          import java.util.Collections;
+          import java.util.TimeZone;
           import de.robv.android.xposed.IXposedHookLoadPackage;
           import de.robv.android.xposed.XC_MethodHook;
           import de.robv.android.xposed.XSharedPreferences;
           import de.robv.android.xposed.XposedBridge;
+          import de.robv.android.xposed.XposedHelpers;
           import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
           public class HookInit implements IXposedHookLoadPackage {
@@ -235,6 +240,7 @@ jobs:
                   final String mcc;
                   final String mnc;
                   final String carrierName;
+                  final String tzId;
 
                   if (MainActivity.REGION_JP.equals(region)) {
                       iso = "jp";
@@ -242,32 +248,85 @@ jobs:
                       mcc = "440";
                       mnc = "10";
                       carrierName = "NTT DOCOMO";
+                      tzId = "Asia/Tokyo";
                   } else {
                       iso = "us";
                       operator = "310260";
                       mcc = "310";
                       mnc = "260";
                       carrierName = "T-Mobile";
+                      tzId = "America/Los_Angeles";
                   }
 
-                  XposedBridge.log("[XRegionSpoof] 已注入 X, 当前伪装地区: " + region + " (" + iso + " / " + operator + ")");
+                  // 提前构造目标时区对象，防止在 Hook TimeZone.getDefault() 时递归
+                  final TimeZone targetTz = TimeZone.getTimeZone(tzId);
 
-                  // 1. Hook TelephonyManager（涵盖无参和按卡槽索引重载）
-                  hookReturnString(TelephonyManager.class, "getSimCountryIso", iso);
-                  hookReturnString(TelephonyManager.class, "getNetworkCountryIso", iso);
-                  hookReturnString(TelephonyManager.class, "getSimOperator", operator);
-                  hookReturnString(TelephonyManager.class, "getNetworkOperator", operator);
-                  hookReturnString(TelephonyManager.class, "getSimOperatorName", carrierName);
-                  hookReturnString(TelephonyManager.class, "getNetworkOperatorName", carrierName);
+                  XposedBridge.log("[XRegionSpoof v1.1] 已注入 X, 伪装地区: " + region + " (" + iso + " / " + operator + " / " + tzId + ")");
 
-                  // 2. Hook SubscriptionInfo（防止 X 通过多卡订阅信息读取真实地区）
-                  hookReturnString(SubscriptionInfo.class, "getCountryIso", iso);
-                  hookReturnString(SubscriptionInfo.class, "getMccString", mcc);
-                  hookReturnString(SubscriptionInfo.class, "getMncString", mnc);
-                  hookReturnString(SubscriptionInfo.class, "getCarrierName", carrierName);
+                  // 1. SIM 卡与运营商元数据
+                  hookReturnValue(TelephonyManager.class, "getSimCountryIso", iso);
+                  hookReturnValue(TelephonyManager.class, "getNetworkCountryIso", iso);
+                  hookReturnValue(TelephonyManager.class, "getSimOperator", operator);
+                  hookReturnValue(TelephonyManager.class, "getNetworkOperator", operator);
+                  hookReturnValue(TelephonyManager.class, "getSimOperatorName", carrierName);
+                  hookReturnValue(TelephonyManager.class, "getNetworkOperatorName", carrierName);
+
+                  // 2. 基站屏蔽（返回空列表 / null，模拟无定位权限环境）
+                  hookReturnValue(TelephonyManager.class, "getAllCellInfo", Collections.emptyList());
+                  hookReturnValue(TelephonyManager.class, "getCellLocation", null);
+
+                  // 3. 多卡订阅信息
+                  hookReturnValue(SubscriptionInfo.class, "getCountryIso", iso);
+                  hookReturnValue(SubscriptionInfo.class, "getMccString", mcc);
+                  hookReturnValue(SubscriptionInfo.class, "getMncString", mnc);
+                  hookReturnValue(SubscriptionInfo.class, "getCarrierName", carrierName);
+
+                  // 4. Wi-Fi 扫描与 BSSID 匿名化
+                  hookReturnValue(WifiManager.class, "getScanResults", Collections.emptyList());
+                  hookReturnValue(WifiInfo.class, "getBSSID", "02:00:00:00:00:00");
+                  hookReturnValue(WifiInfo.class, "getSSID", "<unknown ssid>");
+
+                  // 5. 进程级时区伪装
+                  try {
+                      XposedBridge.hookAllMethods(TimeZone.class, "getDefault", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              param.setResult(targetTz.clone());
+                          }
+                      });
+                  } catch (Throwable t) {
+                      XposedBridge.log("[XRegionSpoof v1.1] Hook TimeZone 失败: " + t);
+                  }
+
+                  // 6. 底层 SystemProperties 拦截
+                  try {
+                      Class<?> spClass = XposedHelpers.findClassIfExists("android.os.SystemProperties", lpparam.classLoader);
+                      if (spClass != null) {
+                          XposedBridge.hookAllMethods(spClass, "get", new XC_MethodHook() {
+                              @Override
+                              protected void afterHookedMethod(MethodHookParam param) {
+                                  if (param.args == null || param.args.length == 0 || !(param.args[0] instanceof String)) {
+                                      return;
+                                  }
+                                  String key = (String) param.args[0];
+                                  if ("gsm.sim.operator.iso-country".equals(key) || "gsm.operator.iso-country".equals(key)) {
+                                      param.setResult(iso);
+                                  } else if ("gsm.sim.operator.numeric".equals(key) || "gsm.operator.numeric".equals(key)) {
+                                      param.setResult(operator);
+                                  } else if ("gsm.sim.operator.alpha".equals(key) || "gsm.operator.alpha".equals(key)) {
+                                      param.setResult(carrierName);
+                                  } else if ("persist.sys.timezone".equals(key)) {
+                                      param.setResult(tzId);
+                                  }
+                              }
+                          });
+                      }
+                  } catch (Throwable t) {
+                      XposedBridge.log("[XRegionSpoof v1.1] Hook SystemProperties 失败: " + t);
+                  }
               }
 
-              private void hookReturnString(Class<?> cls, String methodName, final String value) {
+              private void hookReturnValue(Class<?> cls, String methodName, final Object value) {
                   try {
                       XposedBridge.hookAllMethods(cls, methodName, new XC_MethodHook() {
                           @Override
@@ -276,7 +335,7 @@ jobs:
                           }
                       });
                   } catch (Throwable t) {
-                      XposedBridge.log("[XRegionSpoof] Hook " + cls.getSimpleName() + "." + methodName + " 失败: " + t);
+                      XposedBridge.log("[XRegionSpoof v1.1] Hook " + cls.getSimpleName() + "." + methodName + " 失败: " + t);
                   }
               }
           }
