@@ -57,8 +57,8 @@ jobs:
                   applicationId 'com.custom.xregionspoof'
                   minSdk 31
                   targetSdk 34
-                  versionCode 2
-                  versionName '1.1'
+                  versionCode 4
+                  versionName '1.3'
               }
 
               buildTypes {
@@ -85,7 +85,7 @@ jobs:
                   android:label="X 地区伪装"
                   android:allowBackup="false">
                   <meta-data android:name="xposedmodule" android:value="true" />
-                  <meta-data android:name="xposeddescription" android:value="仅对 X (Twitter) 伪装 SIM 卡、基站、Wi-Fi、系统属性与时区（支持美/日区切换）" />
+                  <meta-data android:name="xposeddescription" android:value="仅对 X (Twitter) 全量伪装 SIM、Carrier ID、ServiceState、Configuration MCC/MNC、基站、Wi-Fi、系统属性、时区与语言标签" />
                   <meta-data android:name="xposedminversion" android:value="93" />
                   <meta-data android:name="xposedsharedprefs" android:value="true" />
                   <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
@@ -149,7 +149,7 @@ jobs:
                   root.setPadding(pad, pad, pad, pad);
 
                   TextView title = new TextView(this);
-                  title.setText("X (Twitter) 伪装地区 v1.1");
+                  title.setText("X (Twitter) 伪装地区 v1.3");
                   title.setTextSize(20f);
                   title.setPadding(0, 0, 0, pad / 2);
                   root.addView(title);
@@ -160,7 +160,7 @@ jobs:
 
                   try {
                       prefs = getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE);
-                      status.setText("LSPosed 配置共享已就绪（含基站/Wi-Fi/时区/系统属性）。切换后请锁定再解锁隐私空间。");
+                      status.setText("LSPosed 配置共享已就绪（Java 层全量伪装）。切换后请锁定再解锁隐私空间。");
                   } catch (SecurityException e) {
                       status.setText("未检测到 LSPosed 激活！请先在 LSPosed 中启用本模块（勾选 X），再重启本应用。");
                   }
@@ -209,11 +209,17 @@ jobs:
           cat << 'EOF' > app/src/main/java/com/custom/xregionspoof/HookInit.java
           package com.custom.xregionspoof;
 
+          import android.content.res.Configuration;
+          import android.content.res.Resources;
           import android.net.wifi.WifiInfo;
           import android.net.wifi.WifiManager;
+          import android.os.LocaleList;
+          import android.telephony.ServiceState;
           import android.telephony.SubscriptionInfo;
           import android.telephony.TelephonyManager;
+          import java.time.ZoneId;
           import java.util.Collections;
+          import java.util.Locale;
           import java.util.TimeZone;
           import de.robv.android.xposed.IXposedHookLoadPackage;
           import de.robv.android.xposed.XC_MethodHook;
@@ -236,57 +242,105 @@ jobs:
                   String region = prefs.getString(MainActivity.KEY_REGION, MainActivity.REGION_US);
 
                   final String iso;
+                  final String countryUpper;
+                  final String iso3;
                   final String operator;
                   final String mcc;
                   final String mnc;
+                  final int mccInt;
+                  final int mncInt;
                   final String carrierName;
+                  final String carrierShort;
+                  final int carrierId;
                   final String tzId;
 
                   if (MainActivity.REGION_JP.equals(region)) {
                       iso = "jp";
+                      countryUpper = "JP";
+                      iso3 = "JPN";
                       operator = "44010";
                       mcc = "440";
                       mnc = "10";
+                      mccInt = 440;
+                      mncInt = 10;
                       carrierName = "NTT DOCOMO";
+                      carrierShort = "DOCOMO";
+                      carrierId = 1966;
                       tzId = "Asia/Tokyo";
                   } else {
                       iso = "us";
+                      countryUpper = "US";
+                      iso3 = "USA";
                       operator = "310260";
                       mcc = "310";
                       mnc = "260";
+                      mccInt = 310;
+                      mncInt = 260;
                       carrierName = "T-Mobile";
+                      carrierShort = "T-Mobile";
+                      carrierId = 1;
                       tzId = "America/Los_Angeles";
                   }
 
-                  // 提前构造目标时区对象，防止在 Hook TimeZone.getDefault() 时递归
                   final TimeZone targetTz = TimeZone.getTimeZone(tzId);
+                  final ZoneId targetZoneId = ZoneId.of(tzId);
 
-                  XposedBridge.log("[XRegionSpoof v1.1] 已注入 X, 伪装地区: " + region + " (" + iso + " / " + operator + " / " + tzId + ")");
+                  XposedBridge.log("[XRegionSpoof v1.3] 已注入 X, 伪装地区: " + region + " (" + iso + " / " + operator + " / CID=" + carrierId + " / " + tzId + ")");
 
-                  // 1. SIM 卡与运营商元数据
+                  // 1. SIM 卡与运营商元数据（含 Android 9+ Carrier ID）
                   hookReturnValue(TelephonyManager.class, "getSimCountryIso", iso);
                   hookReturnValue(TelephonyManager.class, "getNetworkCountryIso", iso);
                   hookReturnValue(TelephonyManager.class, "getSimOperator", operator);
                   hookReturnValue(TelephonyManager.class, "getNetworkOperator", operator);
                   hookReturnValue(TelephonyManager.class, "getSimOperatorName", carrierName);
                   hookReturnValue(TelephonyManager.class, "getNetworkOperatorName", carrierName);
+                  hookReturnValue(TelephonyManager.class, "getSimCarrierId", carrierId);
+                  hookReturnValue(TelephonyManager.class, "getSimSpecificCarrierId", carrierId);
+                  hookReturnValue(TelephonyManager.class, "getCarrierIdFromSimMccMnc", carrierId);
+                  hookReturnValue(TelephonyManager.class, "getSimCarrierIdName", carrierName);
+                  hookReturnValue(TelephonyManager.class, "getSimSpecificCarrierIdName", carrierName);
 
-                  // 2. 基站屏蔽（返回空列表 / null，模拟无定位权限环境）
+                  // 2. ServiceState 蜂窝服务状态
+                  hookReturnValue(ServiceState.class, "getOperatorNumeric", operator);
+                  hookReturnValue(ServiceState.class, "getOperatorAlphaLong", carrierName);
+                  hookReturnValue(ServiceState.class, "getOperatorAlphaShort", carrierShort);
+
+                  // 3. 基站屏蔽
                   hookReturnValue(TelephonyManager.class, "getAllCellInfo", Collections.emptyList());
                   hookReturnValue(TelephonyManager.class, "getCellLocation", null);
 
-                  // 3. 多卡订阅信息
+                  // 4. 多卡订阅信息（含新版 String 与旧版 int 接口）
                   hookReturnValue(SubscriptionInfo.class, "getCountryIso", iso);
                   hookReturnValue(SubscriptionInfo.class, "getMccString", mcc);
                   hookReturnValue(SubscriptionInfo.class, "getMncString", mnc);
+                  hookReturnValue(SubscriptionInfo.class, "getMcc", mccInt);
+                  hookReturnValue(SubscriptionInfo.class, "getMnc", mncInt);
                   hookReturnValue(SubscriptionInfo.class, "getCarrierName", carrierName);
+                  hookReturnValue(SubscriptionInfo.class, "getCarrierId", carrierId);
 
-                  // 4. Wi-Fi 扫描与 BSSID 匿名化
+                  // 5. Resources.getConfiguration().mcc / mnc（免权限 MCC/MNC 检测点）
+                  try {
+                      XposedBridge.hookAllMethods(Resources.class, "getConfiguration", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              Object res = param.getResult();
+                              if (res instanceof Configuration) {
+                                  Configuration cfg = (Configuration) res;
+                                  cfg.mcc = mccInt;
+                                  cfg.mnc = mncInt;
+                              }
+                          }
+                      });
+                  } catch (Throwable t) {
+                      XposedBridge.log("[XRegionSpoof v1.3] Hook Resources.getConfiguration 失败: " + t);
+                  }
+
+                  // 6. Wi-Fi 扫描与 BSSID 匿名化
                   hookReturnValue(WifiManager.class, "getScanResults", Collections.emptyList());
                   hookReturnValue(WifiInfo.class, "getBSSID", "02:00:00:00:00:00");
                   hookReturnValue(WifiInfo.class, "getSSID", "<unknown ssid>");
 
-                  // 5. 进程级时区伪装
+                  // 7. 进程级时区伪装（传统 TimeZone + Java 8 ZoneId + user.timezone）
                   try {
                       XposedBridge.hookAllMethods(TimeZone.class, "getDefault", new XC_MethodHook() {
                           @Override
@@ -294,11 +348,73 @@ jobs:
                               param.setResult(targetTz.clone());
                           }
                       });
+                      XposedBridge.hookAllMethods(ZoneId.class, "systemDefault", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              param.setResult(targetZoneId);
+                          }
+                      });
+                      XposedBridge.hookAllMethods(System.class, "getProperty", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              if (param.args != null && param.args.length > 0 && "user.timezone".equals(param.args[0])) {
+                                  param.setResult(tzId);
+                              }
+                          }
+                      });
                   } catch (Throwable t) {
-                      XposedBridge.log("[XRegionSpoof v1.1] Hook TimeZone 失败: " + t);
+                      XposedBridge.log("[XRegionSpoof v1.3] Hook TimeZone/ZoneId 失败: " + t);
                   }
 
-                  // 6. 底层 SystemProperties 拦截
+                  // 8. Locale 国家码与 BCP-47 语言标签改写（保留中文界面，替换 CN 后缀）
+                  try {
+                      XposedBridge.hookAllMethods(Locale.class, "getCountry", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              if (param.thisObject == Locale.getDefault()) {
+                                  param.setResult(countryUpper);
+                              }
+                          }
+                      });
+                      XposedBridge.hookAllMethods(Locale.class, "getISO3Country", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              if (param.thisObject == Locale.getDefault()) {
+                                  param.setResult(iso3);
+                              }
+                          }
+                      });
+                      XposedBridge.hookAllMethods(Locale.class, "toLanguageTag", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              Object res = param.getResult();
+                              if (res instanceof String) {
+                                  String tag = (String) res;
+                                  if (tag.endsWith("-CN")) {
+                                      param.setResult(tag.substring(0, tag.length() - 3) + "-" + countryUpper);
+                                  } else if (tag.contains("-CN-")) {
+                                      param.setResult(tag.replace("-CN-", "-" + countryUpper + "-"));
+                                  }
+                              }
+                          }
+                      });
+                      XposedBridge.hookAllMethods(LocaleList.class, "toLanguageTags", new XC_MethodHook() {
+                          @Override
+                          protected void afterHookedMethod(MethodHookParam param) {
+                              Object res = param.getResult();
+                              if (res instanceof String) {
+                                  String tags = (String) res;
+                                  if (tags.contains("-CN")) {
+                                      param.setResult(tags.replaceAll("-CN(?=,|-|$)", "-" + countryUpper));
+                                  }
+                              }
+                          }
+                      });
+                  } catch (Throwable t) {
+                      XposedBridge.log("[XRegionSpoof v1.3] Hook Locale 失败: " + t);
+                  }
+
+                  // 9. 底层 SystemProperties 拦截（含 Wi-Fi 国家码与地区属性）
                   try {
                       Class<?> spClass = XposedHelpers.findClassIfExists("android.os.SystemProperties", lpparam.classLoader);
                       if (spClass != null) {
@@ -317,12 +433,19 @@ jobs:
                                       param.setResult(carrierName);
                                   } else if ("persist.sys.timezone".equals(key)) {
                                       param.setResult(tzId);
+                                  } else if ("ro.boot.wificountrycode".equals(key)) {
+                                      param.setResult(countryUpper);
+                                  } else if ("persist.sys.locale".equals(key) || "ro.product.locale".equals(key)) {
+                                      Object res = param.getResult();
+                                      if (res instanceof String && ((String) res).contains("-CN")) {
+                                          param.setResult(((String) res).replaceAll("-CN(?=-|$)", "-" + countryUpper));
+                                      }
                                   }
                               }
                           });
                       }
                   } catch (Throwable t) {
-                      XposedBridge.log("[XRegionSpoof v1.1] Hook SystemProperties 失败: " + t);
+                      XposedBridge.log("[XRegionSpoof v1.3] Hook SystemProperties 失败: " + t);
                   }
               }
 
@@ -335,7 +458,7 @@ jobs:
                           }
                       });
                   } catch (Throwable t) {
-                      XposedBridge.log("[XRegionSpoof v1.1] Hook " + cls.getSimpleName() + "." + methodName + " 失败: " + t);
+                      XposedBridge.log("[XRegionSpoof v1.3] Hook " + cls.getSimpleName() + "." + methodName + " 失败: " + t);
                   }
               }
           }
